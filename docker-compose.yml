@@ -1,0 +1,106 @@
+version: '3.9'
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: todo_app
+      MYSQL_USER: todo
+      MYSQL_PASSWORD: secret
+      MYSQL_ROOT_PASSWORD: secret
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u\"$${MYSQL_USER}\" -p\"$${MYSQL_PASSWORD}\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    image: todo-app
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      APP_ENV: local
+      APP_DEBUG: 'false'
+      APP_URL: http://localhost:8080
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: todo_app
+      DB_USERNAME: todo
+      DB_PASSWORD: secret
+    volumes:
+      - app_data:/var/www/html
+      - storage_data:/var/www/html/storage
+    depends_on:
+      mysql:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    expose:
+      - '9000'
+
+  web:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - '8080:80'
+    volumes:
+      - app_data:/var/www/html:ro
+      - storage_data:/var/www/html/storage
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+
+  migrate:
+    image: todo-app
+    build: .
+    depends_on:
+      mysql:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      APP_ENV: local
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: todo_app
+      DB_USERNAME: todo
+      DB_PASSWORD: secret
+    command: ["php", "artisan", "migrate", "--force", "--seed"]
+    volumes:
+      - app_data:/var/www/html
+      - storage_data:/var/www/html/storage
+    restart: 'no'
+
+  bot:
+    image: todo-app
+    build: .
+    depends_on:
+      mysql:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      APP_ENV: local
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: todo_app
+      DB_USERNAME: todo
+      DB_PASSWORD: secret
+    command: ["php", "artisan", "telegram:poll"]
+    volumes:
+      - app_data:/var/www/html
+      - storage_data:/var/www/html/storage
+    restart: unless-stopped
+
+volumes:
+  app_data:
+  storage_data:
+  mysql_data:
